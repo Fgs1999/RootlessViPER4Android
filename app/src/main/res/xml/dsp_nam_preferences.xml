@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <me.timschneeberger.rootlessjamesdsp.preference.SwitchPreferenceGroup
+        android:key="@string/key_nam_enable"
+        android:disableDependentsState="false"
+        android:title="@string/nam_enable"
+        android:icon="@drawable/ic_baseline_equalizer_24dp"
+        app:iconSpaceReserved="false">
+
+        <Preference
+            android:key="nam_model_select"
+            android:title="@string/nam_model_select"
+            android:persistent="false"
+            app:allowDividerAbove="false"
+            app:iconSpaceReserved="false" />
+
+        <Preference
+            android:key="nam_model_info"
+            android:title="@string/nam_model_info"
+            android:summary="@string/nam_model_none"
+            android:persistent="false"
+            android:selectable="false"
+            app:allowDividerAbove="false"
+            app:iconSpaceReserved="false" />
+
+        <Preference
+            android:key="nam_model_status"
+            android:title="@string/nam_model_status"
+            android:summary="@string/nam_model_none"
+            android:persistent="false"
+            android:selectable="false"
+            app:allowDividerAbove="false"
+            app:iconSpaceReserved="false" />
+
+        <Preference
+            android:key="nam_model_unload"
+            android:title="@string/nam_model_unload"
+            android:persistent="false"
+            app:allowDividerAbove="false"
+            app:iconSpaceReserved="false" />
+    </me.timschneeberger.rootlessjamesdsp.preference.SwitchPreferenceGroup>
+</PreferenceScreen>

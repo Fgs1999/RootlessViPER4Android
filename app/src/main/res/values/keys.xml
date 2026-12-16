@@ -384,6 +384,8 @@
     <string name="key_voice_isolation_voice_reduction" translatable="false">voice_isolation_voice_reduction</string>
     <string name="key_voice_isolation_boost" translatable="false">voice_isolation_boost</string>
     <string name="key_voice_isolation_auto" translatable="false">voice_isolation_auto</string>
+    <string name="key_nam_enable" translatable="false">nam_enable</string>
+    <string name="key_nam_model_path" translatable="false">nam_model_path</string>
     <string name="key_shaper_enable" translatable="false">shaper_enable</string>
     <string name="key_shaper_amount" translatable="false">shaper_amount</string>
     <string name="key_shaper_sensitivity" translatable="false">shaper_sensitivity</string>

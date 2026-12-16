@@ -15,6 +15,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.Preference.SummaryProvider
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceScreen
 import androidx.lifecycle.lifecycleScope
@@ -54,6 +55,7 @@ import me.timschneeberger.rootlessjamesdsp.utils.preferences.Preferences
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceAddon
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceAddonWatcher
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationPreset
+import me.timschneeberger.rootlessjamesdsp.nam.NamEngine
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationStatus
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -75,6 +77,10 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
     private var voiceAddonUpdater: (() -> Unit)? = null
     private var voiceAddonWatcher: VoiceAddonWatcher? = null
     private var voiceAddonCheck: Job? = null
+    private var namEngine: NamEngine? = null
+    private val namModelPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importNamModel(uri)
+    }
 
     private val listener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -444,6 +450,7 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
             R.xml.dsp_smooth_volume_preferences ->
                 smoothVolumeUi = SmoothVolumeCardUi(this).also { it.attach() }
             R.xml.dsp_voice_isolation_preferences -> setupVoiceIsolation()
+            R.xml.dsp_nam_preferences -> setupNam()
             R.xml.dsp_compander_preferences -> {
                 findPreference<MaterialSeekbarPreference>(getString(R.string.key_compander_granularity))?.valueLabelOverride =
                     fun(it: Float): String {
@@ -1001,6 +1008,156 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
         update()
     }
 
+    private fun setupNam() {
+        val sp = preferenceManager.sharedPreferences
+        val keyModelPath = getString(R.string.key_nam_model_path)
+        val selectPref = findPreference<Preference>("nam_model_select")
+        val infoPref = findPreference<Preference>("nam_model_info")
+        val statusPref = findPreference<Preference>("nam_model_status")
+        val unloadPref = findPreference<Preference>("nam_model_unload")
+
+        fun updateUi() {
+            val path = sp.getString(keyModelPath, null)
+            if (path.isNullOrBlank() || !File(path).exists()) {
+                infoPref?.summary = getString(R.string.nam_model_none)
+                statusPref?.summary = getString(R.string.nam_model_none)
+                unloadPref?.isEnabled = false
+                return
+            }
+            val file = File(path)
+            infoPref?.summary = "${file.name} (${file.length()} bytes)"
+            val engine = namEngine
+            statusPref?.summary = if (engine != null) {
+                getString(R.string.nam_model_loaded) + " - " +
+                    engine.expectedSampleRate + " Hz, " +
+                    engine.inputChannels + " in / " + engine.outputChannels + " out"
+            } else {
+                getString(R.string.nam_model_none)
+            }
+            unloadPref?.isEnabled = true
+        }
+
+        selectPref?.setOnPreferenceClickListener {
+            namModelPicker.launch(arrayOf("*/*"))
+            true
+        }
+
+        unloadPref?.setOnPreferenceClickListener {
+            lifecycleScope.launch(Dispatchers.IO) {
+                namEngine?.destroy()
+                namEngine = null
+                val path = sp.getString(keyModelPath, null)
+                if (!path.isNullOrBlank()) {
+                    File(path).delete()
+                }
+                withContext(Dispatchers.Main) {
+                    sp.edit().remove(keyModelPath).apply()
+                    updateUi()
+                }
+            }
+            true
+        }
+
+        // Load an already selected model when the screen opens.
+        val existingPath = sp.getString(keyModelPath, null)
+        if (!existingPath.isNullOrBlank() && File(existingPath).exists()) {
+            loadNamModel(File(existingPath))
+        }
+        updateUi()
+    }
+
+    private fun importNamModel(uri: android.net.Uri) {
+        val context = requireContext()
+        lifecycleScope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) {
+                findPreference<Preference>("nam_model_status")?.summary =
+                    getString(R.string.nam_model_loading)
+            }
+            val result = runCatching {
+                val name = queryDisplayName(context, uri) ?: "model.nam"
+                if (!name.lowercase().endsWith(".nam")) {
+                    throw IllegalArgumentException("Only .nam files are supported")
+                }
+                val dir = File(context.filesDir, "nam_models").apply { mkdirs() }
+                val target = File(dir, sanitizeFileName(name))
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("Cannot open selected file")
+                // Basic content validation: must be JSON with a version field.
+                val text = target.readText()
+                val json = org.json.JSONObject(text)
+                if (!json.has("version")) {
+                    throw IllegalArgumentException("Missing model version")
+                }
+                target
+            }
+            if (result.isFailure) {
+                withContext(Dispatchers.Main) {
+                    findPreference<Preference>("nam_model_info")?.summary =
+                        getString(R.string.nam_model_invalid)
+                    findPreference<Preference>("nam_model_status")?.summary =
+                        result.exceptionOrNull()?.message ?: getString(R.string.nam_model_invalid)
+                }
+                return@launch
+            }
+            val file = result.getOrThrow()
+            val sp = preferenceManager.sharedPreferences
+            val keyModelPath = getString(R.string.key_nam_model_path)
+            namEngine?.destroy()
+            namEngine = null
+            sp.edit().putString(keyModelPath, file.absolutePath).apply()
+            loadNamModel(file)
+        }
+    }
+
+    private fun loadNamModel(file: File) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            withContext(Dispatchers.Main) {
+                findPreference<Preference>("nam_model_status")?.summary =
+                    getString(R.string.nam_model_loading)
+            }
+            val result = runCatching {
+                NamEngine(file.absolutePath, 48000)
+            }
+            withContext(Dispatchers.Main) {
+                val sp = preferenceManager.sharedPreferences
+                if (result.isSuccess) {
+                    namEngine?.destroy()
+                    namEngine = result.getOrThrow()
+                    val engine = namEngine!!
+                    findPreference<Preference>("nam_model_info")?.summary =
+                        "${file.name} (${file.length()} bytes)"
+                    findPreference<Preference>("nam_model_status")?.summary =
+                        getString(R.string.nam_model_loaded) + " - " + engine.architecture +
+                            ", " + engine.expectedSampleRate + " Hz, " +
+                            engine.inputChannels + " in / " + engine.outputChannels + " out"
+                    findPreference<Preference>("nam_model_unload")?.isEnabled = true
+                } else {
+                    namEngine = null
+                    findPreference<Preference>("nam_model_info")?.summary =
+                        getString(R.string.nam_model_invalid)
+                    findPreference<Preference>("nam_model_status")?.summary =
+                        result.exceptionOrNull()?.message ?: getString(R.string.nam_model_invalid)
+                    sp.edit().remove(getString(R.string.key_nam_model_path)).apply()
+                    file.delete()
+                }
+            }
+        }
+    }
+
+    private fun queryDisplayName(context: android.content.Context, uri: android.net.Uri): String? {
+        var name: String? = null
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) name = cursor.getString(idx)
+        }
+        return name
+    }
+
+    private fun sanitizeFileName(name: String): String {
+        return name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    }
+
     private fun voiceIsolationFailureText(state: VoiceIsolationStatus.State.Failed): String {
         // Runtime messages can run to a paragraph; the card only needs the gist.
         val detail = (state.detail ?: "").take(120)
@@ -1057,6 +1214,8 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
         voiceAddonWatcher = null
         voiceAddonCheck?.cancel()
         voiceAddonCheck = null
+        namEngine?.destroy()
+        namEngine = null
         voiceAddonUpdater = null
         super.onDestroy()
         requireContext().unregisterLocalReceiver(receiver)

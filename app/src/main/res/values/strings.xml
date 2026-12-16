@@ -1763,4 +1763,13 @@ Please press \'Continue\' below to re-do the setup wizard.</string>
     <string name="update_auto_check">Check for updates</string>
     <string name="update_auto_check_on">Looks for a new release on GitHub when the app opens, at most every six hours</string>
     <string name="update_auto_check_off">Only when you check from About</string>
+    <string name="nam_enable">NAM Neural Amp Modeler</string>
+    <string name="nam_model_select">Select model</string>
+    <string name="nam_model_none">No model selected</string>
+    <string name="nam_model_loading">Loading model...</string>
+    <string name="nam_model_loaded">Model loaded</string>
+    <string name="nam_model_unload">Unload model</string>
+    <string name="nam_model_invalid">Invalid model</string>
+    <string name="nam_model_status">Status</string>
+    <string name="nam_model_info">Model information</string>
 </resources>
