@@ -1,5 +1,6 @@
 #include <jni.h>
 
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -58,7 +59,8 @@ Java_me_timschneeberger_rootlessjamesdsp_nam_NamNative_nativeCreate(
         nam::DspLoadOptions options;
         options.prewarm = false;
 
-        auto dsp = nam::get_dsp(path, options);
+        const std::filesystem::path modelPathFs(path);
+        auto dsp = nam::get_dsp(modelPathFs, options);
         if (!dsp)
         {
             throw std::runtime_error("NAM model could not be loaded");
