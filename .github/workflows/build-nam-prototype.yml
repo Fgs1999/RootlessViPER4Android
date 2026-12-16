@@ -22,6 +22,7 @@ jobs:
           repository: sdatkinson/NeuralAmpModelerCore
           path: namcore
           ref: a17870c3b0dfc0a3a49dc053d6f34d6bd2e7a018
+          submodules: recursive
 
       - name: Set up JDK
         uses: actions/setup-java@v4
