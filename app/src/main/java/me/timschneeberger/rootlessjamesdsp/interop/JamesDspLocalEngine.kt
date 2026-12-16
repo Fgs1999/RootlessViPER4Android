@@ -10,7 +10,9 @@ import me.timschneeberger.rootlessjamesdsp.utils.isRootless
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.PcmConverter
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceAddonWatcher
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationLoader
+import me.timschneeberger.rootlessjamesdsp.voiceisolation.PcmConverter
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationProcessor
+import me.timschneeberger.rootlessjamesdsp.nam.NamEngine
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationSettings
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationStatus
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceStatsLog
@@ -35,6 +37,7 @@ class JamesDspLocalEngine(
 
     override var sampleRate: Float
         set(value) {
+            stopNam()
             super.sampleRate = value
             JamesDspWrapper.setSamplingRate(handle, value, false)
             if (!feedsFileOnly)
@@ -62,6 +65,7 @@ class JamesDspLocalEngine(
         handle = 0
         voiceAddonWatcher?.stop()
         stopVoiceIsolation()
+        stopNam()
         if (!feedsFileOnly)
             VoiceIsolationStatus.update(context, VoiceIsolationStatus.State.Off)
         aliveMark.close()
@@ -111,9 +115,51 @@ class JamesDspLocalEngine(
                 val ran = stage.processShort(input, start, samples / 2, floatIn)
                 logVoiceIsolation(stage)
                 if (ran) {
+                    // NAM follows voice isolation in the chain.
+                    namStage?.let { nam ->
+                        if (nam.inputChannels == 2 && nam.outputChannels == 2) {
+                            if (namIn.size < samples) {
+                                namIn = FloatArray(samples)
+                                namOut = FloatArray(samples)
+                            }
+                            floatIn.copyInto(namIn, 0, 0, samples)
+                            try {
+                                nam.process(namIn, namOut, samples / 2)
+                                var valid = true
+                                for (v in namOut) if (!v.isFinite()) { valid = false; break }
+                                if (valid) namOut.copyInto(floatIn, 0, 0, samples)
+                                else { Timber.w("NAM produced non-finite output; bypassing") ; stopNam() }
+                            } catch (e: Exception) {
+                                Timber.e(e, "NAM processing failed; bypassing")
+                                stopNam()
+                            }
+                        }
+                    }
                     JamesDspWrapper.processFloat(handle, floatIn, floatOut, 0, samples)
                     PcmConverter.toShortRounded(floatOut, output, samples)
                     return
+                }
+            }
+            // NAM-only path for 16-bit streams.
+            namStage?.let { nam ->
+                val start = if (offset < 0) 0 else offset
+                val samples = if (length < 0) input.size - start else length
+                if (nam.inputChannels == 2 && nam.outputChannels == 2 && samples >= 2) {
+                    if (namIn.size < samples) {
+                        namIn = FloatArray(samples)
+                        namOut = FloatArray(samples)
+                    }
+                    PcmConverter.toFloatRange(input, namIn, start, samples)
+                    try {
+                        nam.process(namIn, namOut, samples / 2)
+                        var valid = true
+                        for (v in namOut) if (!v.isFinite()) { valid = false; break }
+                        if (valid) PcmConverter.toShortRange(namOut, input, start, samples)
+                        else { Timber.w("NAM produced non-finite output; bypassing") ; stopNam() }
+                    } catch (e: Exception) {
+                        Timber.e(e, "NAM processing failed; bypassing")
+                        stopNam()
+                    }
                 }
             }
             JamesDspWrapper.processInt16(handle, input, output, offset, length)
@@ -153,6 +199,35 @@ class JamesDspLocalEngine(
                 val samples = if (length < 0) input.size - start else length
                 stage.processFloat(input, start, samples / 2)
                 logVoiceIsolation(stage)
+            }
+            namStage?.let { stage ->
+                val start = if (offset < 0) 0 else offset
+                val samples = if (length < 0) input.size - start else length
+                val channels = stage.inputChannels
+                if (channels > 0 && samples >= channels && stage.outputChannels == channels) {
+                    if (namIn.size < samples) {
+                        namIn = FloatArray(samples)
+                        namOut = FloatArray(samples)
+                    }
+                    input.copyInto(namIn, 0, start, start + samples)
+                    try {
+                        stage.process(namIn, namOut, samples / channels)
+                        var valid = true
+                        for (v in namOut) {
+                            if (!v.isFinite()) { valid = false; break }
+                        }
+                        if (valid) {
+                            namOut.copyInto(input, start, 0, samples)
+                            namProcessedBlocks++
+                        } else {
+                            Timber.w("NAM produced non-finite output; bypassing")
+                            stopNam()
+                        }
+                    } catch (e: Exception) {
+                        Timber.e(e, "NAM processing failed; bypassing")
+                        stopNam()
+                    }
+                }
             }
             JamesDspWrapper.processFloat(handle, input, output, offset, length)
             if (++processCounter % 2000L == 0L)
@@ -201,6 +276,18 @@ class JamesDspLocalEngine(
      */
     private var voiceIsolationIn = FloatArray(0)
     private var voiceIsolationOut = FloatArray(0)
+
+    /**
+     * NAM is a separate PCM stage, kept out of the audio thread's allocations: the instance is
+     * opened and closed on the sync thread, and the audio thread only sees the volatile reference.
+     */
+    @Volatile
+    private var namStage: NamEngine? = null
+    private var namIn = FloatArray(0)
+    private var namOut = FloatArray(0)
+    @Volatile
+    var namProcessedBlocks: Long = 0
+        private set
 
     override fun setVoiceIsolation(
         enable: Boolean, reductionPct: Float, voiceReductionPct: Float, boostDb: Float, autoMode: Boolean,
@@ -291,6 +378,49 @@ class JamesDspLocalEngine(
         voiceIsolation = null
         stage.close()
         return true
+    }
+
+    /**
+     * Opens or replaces the NAM stage on the sync thread. The audio thread only observes [namStage].
+     * A model whose sample rate or channel count does not match the stream is refused, so the
+     * signal stays untouched instead of being converted.
+     */
+    fun setNam(enable: Boolean, modelPath: String?) {
+        stopNam()
+        if (!enable || modelPath.isNullOrBlank()) return
+        val file = java.io.File(modelPath)
+        if (!file.exists()) {
+            Timber.w("NAM model file is missing: %s", modelPath)
+            return
+        }
+        val rate = sampleRate.toDouble()
+        val stage = try {
+            NamEngine(modelPath, rate, 8192)
+        } catch (e: Exception) {
+            Timber.e(e, "NAM model could not be loaded: %s", modelPath)
+            return
+        }
+        if (stage.expectedSampleRate != rate) {
+            Timber.w("NAM model sample rate %.0f Hz does not match stream %.0f Hz", stage.expectedSampleRate, rate)
+            stage.close()
+            return
+        }
+        if (stage.inputChannels != 2 || stage.outputChannels != 2) {
+            // The rootless capture path is stereo. Mono or other layouts are not converted here.
+            Timber.w("NAM model has %d/%d channels; stream is stereo", stage.inputChannels, stage.outputChannels)
+            stage.close()
+            return
+        }
+        namIn = FloatArray(0)
+        namOut = FloatArray(0)
+        namStage = stage
+        Timber.i("NAM running: %s (%.0f Hz, %d in / %d out)", file.name, stage.expectedSampleRate, stage.inputChannels, stage.outputChannels)
+    }
+
+    private fun stopNam() {
+        val stage = namStage ?: return
+        namStage = null
+        try { stage.close() } catch (e: Exception) { Timber.w(e, "NAM close failed") }
     }
 
     private var voiceIsolationLoggedAt = 0L

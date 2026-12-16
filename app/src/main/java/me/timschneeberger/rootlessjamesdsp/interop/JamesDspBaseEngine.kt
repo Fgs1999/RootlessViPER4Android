@@ -454,6 +454,10 @@ abstract class JamesDspBaseEngine(
             val viBoost = cache.get(R.string.key_voice_isolation_boost, 1.5f)
             val viAuto = cache.get(R.string.key_voice_isolation_auto, false)
 
+            cache.select(Constants.PREF_NAM)
+            val namEnabled = cache.get(R.string.key_nam_enable, false)
+            val namModelPath = cache.get(R.string.key_nam_model_path, "")
+
             cache.select(Constants.PREF_VINYL)
             val vnEnabled = cache.get(R.string.key_vinyl_enable, false)
             val vnSurface = cache.get(R.string.key_vinyl_surface, 30f)
@@ -770,6 +774,9 @@ abstract class JamesDspBaseEngine(
                     Constants.PREF_VOICEISOLATION -> setVoiceIsolation(
                         viEnabled, viReduction, viVoiceReduction, viBoost, viAuto
                     )
+                    Constants.PREF_NAM -> setNam(
+                        namEnabled, namModelPath.takeIf { it.isNotBlank() }
+                    )
                     Constants.PREF_VINYL -> setVinyl(
                         vnEnabled, vnSurface, vnCrackle, vnCrackleSize, vnPops,
                         vnClicks, vnSizzle, vnHiss, vnPrickle, vnRumble, vnWear,
@@ -1003,6 +1010,9 @@ abstract class JamesDspBaseEngine(
     open fun setVoiceIsolation(
         enable: Boolean, reductionPct: Float, voiceReductionPct: Float, boostDb: Float, autoMode: Boolean,
     ): Boolean = true
+
+    /** NAM is hosted only by the rootless local engine; other engines ignore it. */
+    open fun setNam(enable: Boolean, modelPath: String?) {}
 
     fun setConvolver(enable: Boolean, impulseResponsePath: String, optimizationMode: Int, waveEditStr: String): Boolean
     {
