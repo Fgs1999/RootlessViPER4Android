@@ -7,7 +7,6 @@ import me.timschneeberger.rootlessjamesdsp.utils.Constants
 import me.timschneeberger.rootlessjamesdsp.utils.RubberBandInstaller
 import me.timschneeberger.rootlessjamesdsp.utils.extensions.ContextExtensions.sendLocalBroadcast
 import me.timschneeberger.rootlessjamesdsp.utils.isRootless
-import me.timschneeberger.rootlessjamesdsp.voiceisolation.PcmConverter
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceAddonWatcher
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationLoader
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.PcmConverter
@@ -385,36 +384,37 @@ class JamesDspLocalEngine(
      * A model whose sample rate or channel count does not match the stream is refused, so the
      * signal stays untouched instead of being converted.
      */
-    fun setNam(enable: Boolean, modelPath: String?) {
+    override fun setNam(enable: Boolean, modelPath: String?): Boolean {
         stopNam()
-        if (!enable || modelPath.isNullOrBlank()) return
+        if (!enable || modelPath.isNullOrBlank()) return true
         val file = java.io.File(modelPath)
         if (!file.exists()) {
             Timber.w("NAM model file is missing: %s", modelPath)
-            return
+            return false
         }
         val rate = sampleRate.toDouble()
         val stage = try {
             NamEngine(modelPath, rate, 8192)
         } catch (e: Exception) {
             Timber.e(e, "NAM model could not be loaded: %s", modelPath)
-            return
+            return false
         }
         if (stage.expectedSampleRate != rate) {
             Timber.w("NAM model sample rate %.0f Hz does not match stream %.0f Hz", stage.expectedSampleRate, rate)
             stage.close()
-            return
+            return false
         }
         if (stage.inputChannels != 2 || stage.outputChannels != 2) {
             // The rootless capture path is stereo. Mono or other layouts are not converted here.
             Timber.w("NAM model has %d/%d channels; stream is stereo", stage.inputChannels, stage.outputChannels)
             stage.close()
-            return
+            return false
         }
         namIn = FloatArray(0)
         namOut = FloatArray(0)
         namStage = stage
         Timber.i("NAM running: %s (%.0f Hz, %d in / %d out)", file.name, stage.expectedSampleRate, stage.inputChannels, stage.outputChannels)
+        return true
     }
 
     private fun stopNam() {

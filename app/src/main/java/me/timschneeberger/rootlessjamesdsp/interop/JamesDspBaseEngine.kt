@@ -1012,7 +1012,7 @@ abstract class JamesDspBaseEngine(
     ): Boolean = true
 
     /** NAM is hosted only by the rootless local engine; other engines ignore it. */
-    open fun setNam(enable: Boolean, modelPath: String?) {}
+    open fun setNam(enable: Boolean, modelPath: String?): Boolean = true
 
     fun setConvolver(enable: Boolean, impulseResponsePath: String, optimizationMode: Int, waveEditStr: String): Boolean
     {
