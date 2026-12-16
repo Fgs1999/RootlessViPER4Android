@@ -1,0 +1,57 @@
+name: Build NAM prototype
+
+on:
+  push:
+    branches:
+      - feature/nam-native-prototype
+  pull_request:
+    branches:
+      - feature/nam-native-prototype
+  workflow_dispatch:
+
+jobs:
+  build-nam:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out RootlessViPER4Android
+        uses: actions/checkout@v4
+
+      - name: Check out NeuralAmpModelerCore
+        uses: actions/checkout@v4
+        with:
+          repository: sdatkinson/NeuralAmpModelerCore
+          path: namcore
+          ref: a17870c3b0dfc0a3a49dc053d6f34d6bd2e7a018
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK and CMake
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - name: Configure NAM
+        run: |
+          cmake -S native/nam -B build-nam \
+            -DCMAKE_SYSTEM_NAME=Android \
+            -DCMAKE_ANDROID_ARCH_ABI=arm64-v8a \
+            -DCMAKE_ANDROID_NDK="$ANDROID_SDK_ROOT/ndk/27.0.12077973" \
+            -DCMAKE_ANDROID_STL_TYPE=c++_shared \
+            -DNAM_ROOT="$GITHUB_WORKSPACE/namcore" \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build NAM
+        run: cmake --build build-nam --parallel
+
+      - name: Inspect libnam.so
+        run: |
+          file build-nam/libnam.so
+          readelf -d build-nam/libnam.so | grep NEEDED || true
+          ls -lh build-nam/libnam.so
