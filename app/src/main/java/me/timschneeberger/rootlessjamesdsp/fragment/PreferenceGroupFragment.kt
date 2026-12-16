@@ -1009,7 +1009,7 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
     }
 
     private fun setupNam() {
-        val sp = preferenceManager.sharedPreferences
+        val sp = preferenceManager.sharedPreferences!!
         val keyModelPath = getString(R.string.key_nam_model_path)
         val selectPref = findPreference<Preference>("nam_model_select")
         val infoPref = findPreference<Preference>("nam_model_info")
@@ -1044,7 +1044,7 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
 
         unloadPref?.setOnPreferenceClickListener {
             lifecycleScope.launch(Dispatchers.IO) {
-                namEngine?.destroy()
+                namEngine?.close()
                 namEngine = null
                 val path = sp.getString(keyModelPath, null)
                 if (!path.isNullOrBlank()) {
@@ -1101,9 +1101,9 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
                 return@launch
             }
             val file = result.getOrThrow()
-            val sp = preferenceManager.sharedPreferences
+            val sp = preferenceManager.sharedPreferences!!
             val keyModelPath = getString(R.string.key_nam_model_path)
-            namEngine?.destroy()
+            namEngine?.close()
             namEngine = null
             sp.edit().putString(keyModelPath, file.absolutePath).apply()
             loadNamModel(file)
@@ -1117,19 +1117,19 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
                     getString(R.string.nam_model_loading)
             }
             val result = runCatching {
-                NamEngine(file.absolutePath, 48000)
+                NamEngine(file.absolutePath, 48000.0)
             }
             withContext(Dispatchers.Main) {
-                val sp = preferenceManager.sharedPreferences
+                val sp = preferenceManager.sharedPreferences!!
                 if (result.isSuccess) {
-                    namEngine?.destroy()
+                    namEngine?.close()
                     namEngine = result.getOrThrow()
                     val engine = namEngine!!
                     findPreference<Preference>("nam_model_info")?.summary =
                         "${file.name} (${file.length()} bytes)"
                     findPreference<Preference>("nam_model_status")?.summary =
-                        getString(R.string.nam_model_loaded) + " - " + engine.architecture +
-                            ", " + engine.expectedSampleRate + " Hz, " +
+                        getString(R.string.nam_model_loaded) + " - " +
+                            engine.expectedSampleRate + " Hz, " +
                             engine.inputChannels + " in / " + engine.outputChannels + " out"
                     findPreference<Preference>("nam_model_unload")?.isEnabled = true
                 } else {
@@ -1214,7 +1214,7 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
         voiceAddonWatcher = null
         voiceAddonCheck?.cancel()
         voiceAddonCheck = null
-        namEngine?.destroy()
+        namEngine?.close()
         namEngine = null
         voiceAddonUpdater = null
         super.onDestroy()
