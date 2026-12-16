@@ -12,6 +12,8 @@ import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationLoader
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.PcmConverter
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationProcessor
 import me.timschneeberger.rootlessjamesdsp.nam.NamEngine
+import me.timschneeberger.rootlessjamesdsp.nam.NamStatus
+import me.timschneeberger.rootlessjamesdsp.nam.NamStereoEngine
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationSettings
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationStatus
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceStatsLog
@@ -123,10 +125,8 @@ class JamesDspLocalEngine(
                             }
                             floatIn.copyInto(namIn, 0, 0, samples)
                             try {
-                                nam.process(namIn, namOut, samples / 2)
-                                var valid = true
-                                for (v in namOut) if (!v.isFinite()) { valid = false; break }
-                                if (valid) namOut.copyInto(floatIn, 0, 0, samples)
+                                val namResult = nam.process(namIn, namOut, samples / 2)
+                                if (namResult == 0) namOut.copyInto(floatIn, 0, 0, samples)
                                 else { Timber.w("NAM produced non-finite output; bypassing") ; stopNam() }
                             } catch (e: Exception) {
                                 Timber.e(e, "NAM processing failed; bypassing")
@@ -150,10 +150,8 @@ class JamesDspLocalEngine(
                     }
                     PcmConverter.toFloatRange(input, namIn, start, samples)
                     try {
-                        nam.process(namIn, namOut, samples / 2)
-                        var valid = true
-                        for (v in namOut) if (!v.isFinite()) { valid = false; break }
-                        if (valid) PcmConverter.toShortRange(namOut, input, start, samples)
+                        val namResult = nam.process(namIn, namOut, samples / 2)
+                        if (namResult == 0) PcmConverter.toShortRange(namOut, input, start, samples)
                         else { Timber.w("NAM produced non-finite output; bypassing") ; stopNam() }
                     } catch (e: Exception) {
                         Timber.e(e, "NAM processing failed; bypassing")
@@ -210,12 +208,8 @@ class JamesDspLocalEngine(
                     }
                     input.copyInto(namIn, 0, start, start + samples)
                     try {
-                        stage.process(namIn, namOut, samples / channels)
-                        var valid = true
-                        for (v in namOut) {
-                            if (!v.isFinite()) { valid = false; break }
-                        }
-                        if (valid) {
+                        val namResult = stage.process(namIn, namOut, samples / channels)
+                        if (namResult == 0) {
                             namOut.copyInto(input, start, 0, samples)
                             namProcessedBlocks++
                         } else {
@@ -281,7 +275,7 @@ class JamesDspLocalEngine(
      * opened and closed on the sync thread, and the audio thread only sees the volatile reference.
      */
     @Volatile
-    private var namStage: NamEngine? = null
+    private var namStage: NamStereoEngine? = null
     private var namIn = FloatArray(0)
     private var namOut = FloatArray(0)
     @Volatile
@@ -386,41 +380,76 @@ class JamesDspLocalEngine(
      */
     override fun setNam(enable: Boolean, modelPath: String?): Boolean {
         stopNam()
-        if (!enable || modelPath.isNullOrBlank()) return true
+        if (!enable || modelPath.isNullOrBlank()) {
+            NamStatus.update(context, NamStatus.State.Off)
+            return true
+        }
         val file = java.io.File(modelPath)
         if (!file.exists()) {
-            Timber.w("NAM model file is missing: %s", modelPath)
+            Timber.e("NAM apply rejected: model file missing: %s", modelPath)
+            NamStatus.update(context, NamStatus.State.Failed(NamStatus.Reason.MissingFile, modelPath))
             return false
         }
         val rate = sampleRate.toDouble()
-        val stage = try {
+        // Probe model properties (single instance) without keeping it.
+        val probe = try {
             NamEngine(modelPath, rate, 8192)
-        } catch (e: Exception) {
-            Timber.e(e, "NAM model could not be loaded: %s", modelPath)
+        } catch (e: Throwable) {
+            Timber.e(e, "NAM model could not be loaded: %s (rate=%s)", modelPath, rate)
+            NamStatus.update(context, NamStatus.State.Failed(NamStatus.Reason.LoadFailed, e.message))
             return false
         }
-        if (stage.expectedSampleRate != rate) {
-            Timber.w("NAM model sample rate %.0f Hz does not match stream %.0f Hz", stage.expectedSampleRate, rate)
-            stage.close()
+        val accepted = try {
+            Timber.i("NAM loaded: %s expectedRate=%s in=%d out=%d streamRate=%s", modelPath, probe.expectedSampleRate, probe.inputChannels, probe.outputChannels, rate)
+            if (probe.expectedSampleRate != rate) {
+                Timber.e("NAM apply rejected: sample rate mismatch model=%.0f Hz stream=%.0f Hz (%s)", probe.expectedSampleRate, rate, modelPath)
+                NamStatus.update(context, NamStatus.State.Failed(NamStatus.Reason.RateMismatch, "%.0f vs %.0f Hz".format(probe.expectedSampleRate, rate)))
+                false
+            } else {
+                val ch = probe.inputChannels
+                val outCh = probe.outputChannels
+                if (!((ch == 1 && outCh == 1) || (ch == 2 && outCh == 2))) {
+                    Timber.e("NAM apply rejected: unsupported channel layout model=%d/%d (%s)", ch, outCh, modelPath)
+                    NamStatus.update(context, NamStatus.State.Failed(NamStatus.Reason.UnsupportedLayout, "$ch/$outCh"))
+                    false
+                } else true
+            }
+        } finally {
+            probe.close()
+        }
+        if (!accepted) return false
+        // Build stereo adapter: dual-mono for 1/1 models, single instance for 2/2.
+        val stage = try {
+            NamStereoEngine(modelPath, rate, 8192)
+        } catch (e: Throwable) {
+            Timber.e(e, "NAM stereo engine could not be created: %s", modelPath)
+            NamStatus.update(context, NamStatus.State.Failed(NamStatus.Reason.LoadFailed, e.message))
             return false
         }
-        if (stage.inputChannels != 2 || stage.outputChannels != 2) {
-            // The rootless capture path is stereo. Mono or other layouts are not converted here.
-            Timber.w("NAM model has %d/%d channels; stream is stereo", stage.inputChannels, stage.outputChannels)
-            stage.close()
-            return false
-        }
-        namIn = FloatArray(0)
-        namOut = FloatArray(0)
+        namIn = FloatArray(16384)
+        namOut = FloatArray(16384)
         namStage = stage
-        Timber.i("NAM running: %s (%.0f Hz, %d in / %d out)", file.name, stage.expectedSampleRate, stage.inputChannels, stage.outputChannels)
+        NamStatus.update(context, NamStatus.State.Running(rate, stage.modelChannels))
+        Timber.i("NAM running: %s (%.0f Hz, %d model channels, dual-mono=%s)", file.name, rate, stage.modelChannels, stage.modelChannels == 1)
         return true
     }
 
     private fun stopNam() {
         val stage = namStage ?: return
         namStage = null
-        try { stage.close() } catch (e: Exception) { Timber.w(e, "NAM close failed") }
+        NamStatus.update(context, NamStatus.State.Off)
+        // Close on a background thread so the sync/audio/UI threads are never blocked.
+        Thread {
+            try {
+                val deadline = System.currentTimeMillis() + 1000
+                while (stage.inFlight.get() > 0 && System.currentTimeMillis() < deadline) {
+                    try { Thread.sleep(1) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); break }
+                }
+                stage.close()
+            } catch (e: Exception) {
+                Timber.w(e, "NAM close failed")
+            }
+        }.start()
     }
 
     private var voiceIsolationLoggedAt = 0L

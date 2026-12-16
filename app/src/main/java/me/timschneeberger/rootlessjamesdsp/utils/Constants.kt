@@ -95,6 +95,8 @@ object Constants {
     const val ACTION_BINAURAL_STATUS_CHANGED = BuildConfig.APPLICATION_ID + ".action.binaural.STATUS_CHANGED"
     /** Voice isolation started, stopped or failed; only its card listens. */
     const val ACTION_VOICE_ISOLATION_STATUS_CHANGED = BuildConfig.APPLICATION_ID + ".action.voice_isolation.STATUS_CHANGED"
+    /** NAM started, stopped or failed; only its card listens. */
+    const val ACTION_NAM_STATUS_CHANGED = BuildConfig.APPLICATION_ID + ".action.nam.STATUS_CHANGED"
     const val ACTION_PRESET_LOADED = BuildConfig.APPLICATION_ID + ".action.preset.LOADED"
     /** The bundled files finished copying into the library folders after the UI was already up. */
     const val ACTION_ASSETS_INSTALLED = BuildConfig.APPLICATION_ID + ".action.assets.INSTALLED"

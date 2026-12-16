@@ -56,6 +56,7 @@ import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceAddon
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceAddonWatcher
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationPreset
 import me.timschneeberger.rootlessjamesdsp.nam.NamEngine
+import me.timschneeberger.rootlessjamesdsp.nam.NamStatus
 import me.timschneeberger.rootlessjamesdsp.voiceisolation.VoiceIsolationStatus
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -73,6 +74,7 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
     private var binauralStatusUpdater: (() -> Unit)? = null
     private var smoothVolumeUi: SmoothVolumeCardUi? = null
     private var voiceIsolationStatusUpdater: (() -> Unit)? = null
+    private var namStatusUpdater: (() -> Unit)? = null
     private var voiceIsolationChanged: ((String?) -> Unit)? = null
     private var voiceAddonUpdater: (() -> Unit)? = null
     private var voiceAddonWatcher: VoiceAddonWatcher? = null
@@ -124,6 +126,7 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
                 Constants.ACTION_BINAURAL_SET_READY,
                 Constants.ACTION_BINAURAL_STATUS_CHANGED -> binauralStatusUpdater?.invoke()
                 Constants.ACTION_VOICE_ISOLATION_STATUS_CHANGED -> voiceIsolationStatusUpdater?.invoke()
+                Constants.ACTION_NAM_STATUS_CHANGED -> namStatusUpdater?.invoke()
                 Constants.ACTION_ASSETS_INSTALLED -> {
                     // The bundled files arrived after this card was built, so
                     // its list of files and the name it shows were empty.
@@ -322,6 +325,7 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
             addAction(Constants.ACTION_BINAURAL_SET_READY)
             addAction(Constants.ACTION_BINAURAL_STATUS_CHANGED)
             addAction(Constants.ACTION_VOICE_ISOLATION_STATUS_CHANGED)
+            addAction(Constants.ACTION_NAM_STATUS_CHANGED)
             addAction(Constants.ACTION_ASSETS_INSTALLED)
         })
 
@@ -1009,6 +1013,12 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
     }
 
     private fun setupNam() {
+        if (!isRootless()) {
+            val header = preferenceScreen.getPreference(0)
+            header?.isEnabled = false
+            header?.summary = getString(R.string.nam_unavailable_root)
+            return
+        }
         val sp = preferenceManager.sharedPreferences!!
         val keyModelPath = getString(R.string.key_nam_model_path)
         val selectPref = findPreference<Preference>("nam_model_select")
@@ -1027,12 +1037,15 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
             val file = File(path)
             infoPref?.summary = "${file.name} (${file.length()} bytes)"
             val engine = namEngine
-            statusPref?.summary = if (engine != null) {
-                getString(R.string.nam_model_loaded) + " - " +
-                    engine.expectedSampleRate + " Hz, " +
-                    engine.inputChannels + " in / " + engine.outputChannels + " out"
-            } else {
-                getString(R.string.nam_model_none)
+            statusPref?.summary = when (val st = NamStatus.state) {
+                is NamStatus.State.Failed -> getString(R.string.nam_model_status_failed, st.detail ?: st.reason.name)
+                else -> if (engine != null) {
+                    getString(R.string.nam_model_loaded) + " - " +
+                        engine.expectedSampleRate + " Hz, " +
+                        engine.inputChannels + " in / " + engine.outputChannels + " out"
+                } else {
+                    getString(R.string.nam_model_none)
+                }
             }
             unloadPref?.isEnabled = true
         }
@@ -1046,6 +1059,7 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
             lifecycleScope.launch(Dispatchers.IO) {
                 namEngine?.close()
                 namEngine = null
+                NamStatus.update(requireContext(), NamStatus.State.Off)
                 val path = sp.getString(keyModelPath, null)
                 if (!path.isNullOrBlank()) {
                     File(path).delete()
@@ -1063,6 +1077,7 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
         if (!existingPath.isNullOrBlank() && File(existingPath).exists()) {
             loadNamModel(File(existingPath))
         }
+        namStatusUpdater = ::updateUi
         updateUi()
     }
 
@@ -1079,6 +1094,12 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
                     throw IllegalArgumentException("Only .nam files are supported")
                 }
                 val dir = File(context.filesDir, "nam_models").apply { mkdirs() }
+                // Delete the previously imported private model before replacing it.
+                val sp0 = preferenceManager.sharedPreferences!!
+                val prevPath = sp0.getString(getString(R.string.key_nam_model_path), null)
+                if (!prevPath.isNullOrBlank()) {
+                    File(prevPath).delete()
+                }
                 val target = File(dir, sanitizeFileName(name))
                 context.contentResolver.openInputStream(uri)?.use { input ->
                     target.outputStream().use { output -> input.copyTo(output) }
@@ -1138,6 +1159,7 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
                         getString(R.string.nam_model_invalid)
                     findPreference<Preference>("nam_model_status")?.summary =
                         result.exceptionOrNull()?.message ?: getString(R.string.nam_model_invalid)
+                    NamStatus.update(requireContext(), NamStatus.State.Failed(NamStatus.Reason.InvalidModel, result.exceptionOrNull()?.message))
                     sp.edit().remove(getString(R.string.key_nam_model_path)).apply()
                     file.delete()
                 }
@@ -1209,6 +1231,7 @@ class PreferenceGroupFragment : PreferenceFragmentCompat(), KoinComponent {
         smoothVolumeUi?.detach()
         smoothVolumeUi = null
         voiceIsolationStatusUpdater = null
+        namStatusUpdater = null
         voiceIsolationChanged = null
         voiceAddonWatcher?.stop()
         voiceAddonWatcher = null

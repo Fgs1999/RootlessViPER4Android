@@ -59,8 +59,13 @@ internal object PcmConverter {
     fun toShortRange(input: FloatArray, output: ShortArray, offset: Int, count: Int) {
         require(offset >= 0 && count in 0..(output.size - offset) && count <= input.size)
         for (index in 0 until count) {
-            val sample = input[index].coerceIn(-1f, 0.9999695f)
-            output[offset + index] = (sample * SHORT_SCALE).toInt().toShort()
+            val scaled = input[index] * SHORT_SCALE
+            output[offset + index] = when {
+                scaled.isNaN() -> 0
+                scaled >= 32767f -> 32767
+                scaled <= -32768f -> -32768
+                else -> kotlin.math.round(scaled).toInt()
+            }.toShort()
         }
     }
 }

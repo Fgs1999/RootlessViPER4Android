@@ -862,7 +862,7 @@ abstract class JamesDspBaseEngine(
                     else -> true
                 } }
                 catch (e: Throwable) {
-                    Timber.e(e, "Exception while applying namespace ")
+                    Timber.e(e, "Exception while applying namespace %s", it)
                     try {
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                             android.widget.Toast.makeText(context, "DSP section '" + it + "' failed: " + e, android.widget.Toast.LENGTH_LONG).show()

@@ -21,7 +21,7 @@ object NamNative {
     external fun nativeMaxBufferSize(handle: Long): Int
 
     @JvmStatic
-    external fun nativeProcess(handle: Long, input: FloatArray, output: FloatArray, frames: Int)
+    external fun nativeProcess(handle: Long, input: FloatArray, output: FloatArray, frames: Int): Int
 
     @JvmStatic
     external fun nativeReset(handle: Long, sampleRate: Double, maxBufferSize: Int)

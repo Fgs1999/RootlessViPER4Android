@@ -39,12 +39,13 @@ target_include_directories(nam PRIVATE
 target_compile_definitions(nam PRIVATE
         NAM_SAMPLE_FLOAT
         NAM_ENABLE_A2_FAST
+        NAM_USE_INLINE_GEMM
 )
 
 target_compile_options(nam PRIVATE
         -fexceptions
         -frtti
-        -O2
+        -O3
 )
 
 target_link_libraries(nam ${log-lib})

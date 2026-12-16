@@ -1,5 +1,6 @@
 #include <jni.h>
 
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
@@ -160,7 +161,7 @@ Java_me_timschneeberger_rootlessjamesdsp_nam_NamNative_nativeMaxBufferSize(
     return nativeHandle->maxFrames;
 }
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jint JNICALL
 Java_me_timschneeberger_rootlessjamesdsp_nam_NamNative_nativeProcess(
     JNIEnv* env, jobject /*thiz*/, jlong handle, jfloatArray input, jfloatArray output, jint frames)
 {
@@ -168,17 +169,17 @@ Java_me_timschneeberger_rootlessjamesdsp_nam_NamNative_nativeProcess(
     if (nativeHandle == nullptr || nativeHandle->dsp == nullptr)
     {
         throwRuntimeException(env, "NAM instance is not available");
-        return;
+        return 0;
     }
     if (input == nullptr || output == nullptr || frames <= 0)
     {
         throwRuntimeException(env, "Invalid NAM process arguments");
-        return;
+        return 0;
     }
     if (frames > nativeHandle->maxFrames)
     {
         throwRuntimeException(env, "NAM block size exceeds the configured maximum");
-        return;
+        return 0;
     }
 
     const jsize inputLength = env->GetArrayLength(input);
@@ -189,7 +190,7 @@ Java_me_timschneeberger_rootlessjamesdsp_nam_NamNative_nativeProcess(
     if (inputLength < requiredInputLength || outputLength < requiredOutputLength)
     {
         throwRuntimeException(env, "NAM input or output array is too small");
-        return;
+        return 0;
     }
 
     try
@@ -208,24 +209,43 @@ Java_me_timschneeberger_rootlessjamesdsp_nam_NamNative_nativeProcess(
         nativeHandle->dsp->process(
             nativeHandle->inPointers.data(), nativeHandle->outPointers.data(), frames);
 
+        bool finite = true;
         for (int channel = 0; channel < nativeHandle->outChannels; ++channel)
         {
             for (int frame = 0; frame < frames; ++frame)
             {
-                nativeHandle->outputInterleaved[static_cast<size_t>(frame) * nativeHandle->outChannels + channel] =
-                    static_cast<float>(nativeHandle->outBuffers[channel][frame]);
+                const float value = static_cast<float>(nativeHandle->outBuffers[channel][frame]);
+                if (!std::isfinite(value))
+                {
+                    finite = false;
+                }
+                nativeHandle->outputInterleaved[static_cast<size_t>(frame) * nativeHandle->outChannels + channel] = value;
             }
         }
 
+        if (!finite)
+        {
+            // Silence the output so it never contaminates the downstream engine.
+            for (jsize i = 0; i < requiredOutputLength; ++i)
+            {
+                nativeHandle->outputInterleaved[i] = 0.0f;
+            }
+            env->SetFloatArrayRegion(output, 0, requiredOutputLength, nativeHandle->outputInterleaved.data());
+            return 1;
+        }
+
         env->SetFloatArrayRegion(output, 0, requiredOutputLength, nativeHandle->outputInterleaved.data());
+        return 0;
     }
     catch (const std::exception& exception)
     {
         throwRuntimeException(env, exception.what());
+        return 0;
     }
     catch (...)
     {
         throwRuntimeException(env, "Unknown error while processing NAM audio");
+        return 0;
     }
 }
 

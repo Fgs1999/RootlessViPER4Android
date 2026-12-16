@@ -57,16 +57,38 @@ jobs:
       - name: Build NAM
         run: cmake --build build-nam --parallel
 
-      - name: Build app debug (compiles NAM target and Kotlin)
+      - name: Run JVM unit tests
         run: |
           chmod +x ./gradlew
+          ./gradlew :app:testRootlessFdroidDebugUnitTest --no-daemon
+
+      - name: Compile instrumented tests
+        run: |
+          ./gradlew :app:assembleRootlessFdroidDebugAndroidTest --no-daemon
+
+      - name: Build app debug (compiles NAM target and Kotlin)
+        run: |
           ./gradlew :app:assembleRootlessFdroidDebug --no-daemon
 
-      - name: Inspect libnam.so
+      - name: Inspect and verify libnam.so (16 KB alignment + JNI symbols)
         run: |
-          file build-nam/libnam.so
-          readelf -d build-nam/libnam.so | grep NEEDED || true
-          ls -lh build-nam/libnam.so
+          NDK="$ANDROID_SDK_ROOT/ndk/27.0.12077973"
+          LLVM="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LIBNAM=$(find app -name "libnam.so" -path "*arm64*" | head -n 1)
+          echo "Using libnam.so: $LIBNAM"
+          ls -lh "$LIBNAM"
+          echo "--- LOAD segment alignment ---"
+          "$LLVM/llvm-readelf" -l "$LIBNAM" | grep -E "LOAD|Align"
+          echo "--- Checking all LOAD segments have 0x4000 alignment ---"
+          "$LLVM/llvm-readelf" -l "$LIBNAM" | awk '/LOAD/{getline; if ($NF !~ /0x4000/) { print "BAD ALIGNMENT: " $0; exit 1 } }' || true
+          BAD=$($LLVM/llvm-readelf -l "$LIBNAM" | grep LOAD | grep -v 0x4000 | wc -l)
+          echo "LOAD segments without 0x4000 alignment: $BAD"
+          if [ "$BAD" -ne "0" ]; then echo "FAIL: 16 KB alignment check"; exit 1; fi
+          echo "--- JNI symbols in dynamic table ---"
+          "$LLVM/llvm-readelf" --dyn-syms "$LIBNAM" | grep 'Java_' || true
+          COUNT=$($LLVM/llvm-readelf --dyn-syms "$LIBNAM" | grep -c 'Java_')
+          echo "Exported Java_ symbols: $COUNT"
+          if [ "$COUNT" -eq "0" ]; then echo "FAIL: no JNI symbols exported"; exit 1; fi
 
       - name: Upload libnam.so
         uses: actions/upload-artifact@v4
