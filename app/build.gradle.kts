@@ -51,7 +51,7 @@ android {
                 // Gradle builds and packages every library target it finds, EXCLUDE_FROM_ALL
                 // or not. The effect library for the rooted module (jamesdsp_hal) is built
                 // by magisk/build-module.sh, so it stays out of the APK.
-                targets("jamesdsp", "jamesdsp-wrapper", "jdspimprestoolbox", "rv4asofa")
+                targets("jamesdsp", "jamesdsp-wrapper", "jdspimprestoolbox", "rv4asofa", "nam")
                 cFlags.add("-std=gnu11 -Wno-incompatible-pointer-types -Wno-implicit-int -Wno-implicit-function-declaration")
             }
         }

@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Check out RootlessViPER4Android
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Check out NeuralAmpModelerCore
         uses: actions/checkout@v4
@@ -54,6 +56,11 @@ jobs:
 
       - name: Build NAM
         run: cmake --build build-nam --parallel
+
+      - name: Build app debug (compiles NAM target and Kotlin)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRootlessFdroidDebug --no-daemon
 
       - name: Inspect libnam.so
         run: |
