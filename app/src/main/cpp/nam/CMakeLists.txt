@@ -1,4 +1,4 @@
-set(NAM_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../third_party/NeuralAmpModelerCore")
+set(NAM_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../third_party/NeuralAmpModelerCore")
 
 if(NOT EXISTS "${NAM_ROOT}/NAM/dsp.h")
     message(FATAL_ERROR "NAM_ROOT does not point to NeuralAmpModelerCore: ${NAM_ROOT}")
