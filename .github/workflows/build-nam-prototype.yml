@@ -60,3 +60,9 @@ jobs:
           file build-nam/libnam.so
           readelf -d build-nam/libnam.so | grep NEEDED || true
           ls -lh build-nam/libnam.so
+
+      - name: Upload libnam.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: libnam-arm64-v8a
+          path: build-nam/libnam.so
