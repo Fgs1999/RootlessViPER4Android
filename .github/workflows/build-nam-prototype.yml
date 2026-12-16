@@ -73,3 +73,9 @@ jobs:
         with:
           name: libnam-arm64-v8a
           path: build-nam/libnam.so
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rootless-nam-debug-apk
+          path: app/build/outputs/apk/rootlessFdroid/debug/*.apk
